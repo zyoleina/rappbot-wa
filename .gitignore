@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Runtime data, database & WhatsApp auth sessions
+data/
+database.json*
+auth*
+session*
+creds.json
+
+# Backups, temporary files, archives & logs
+*.bak*
+*.backup
+tmp/
+temp/
+*.zip
+*.log
+
+# Local debug & patch scripts
+cek_*.js
+patch_*.js

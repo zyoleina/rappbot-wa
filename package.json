@@ -1,0 +1,20 @@
+{
+  "name": "rappbot",
+  "version": "1.0.0",
+  "description": "WhatsApp Bot by Rapp",
+  "license": "GPL-3.0-only",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@tobyg74/tiktok-api-dl": "^1.2.2",
+    "@whiskeysockets/baileys": "^7.1.0",
+    "baileys-antiban": "^4.10.0",
+    "dotenv": "^18.0.10",
+    "gifted-btns": "^1.0.0",
+    "jimp": "0.22.12",
+    "node-webpmux": "^3.1.6",
+    "pino": "^9.0.0"
+  }
+}
