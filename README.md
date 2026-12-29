@@ -1,210 +1,212 @@
-# WhatsApp Bot (Modular Baileys)
+# rappbot-wa
 
-Bot WhatsApp modular berbasis `@whiskeysockets/baileys` (CommonJS) yang dirancang ringan untuk dijalankan di **Termux (Android)** maupun **Linux/VPS (PM2)**. Seluruh konfigurasi dipisahkan melalui `.env`, penyimpanan database menggunakan penulisan atomik (`data/database.json`), dan seluruh command dikelola melalui registry `Map` terpusat.
+Base bot WhatsApp modular berbasis **Node.js** dan **Baileys** dengan setup wizard CLI di terminal, konfigurasi `.env` dinamis, dukungan PM2, serta unit test bawaan (`node:test`).
 
-## Ringkasan Fitur
+> **Fitur inti:** download audio penuh via `yt-dlp` (fallback preview 30 detik Deezer), pengolahan media (`ffmpeg` & `ImageMagick`), menu interaktif + fallback teks, serta lisensi **GPL-3.0**.
 
-- **Moderasi & Keamanan Grup**
-  - **Anti-Trap Audio 3 Lapis**: deteksi sidik jari hash PCM (`trapHashes`), klasifikasi AI opsional Layer 2 menggunakan YAMNet (`scripts/yamnet_check.py` + `scripts/yamnet.tflite`), dan analisis akustik PCM 20ms (earrape, jumpscare, pola vokal berulang) dengan **bypass Voice Note (`ptt: true`)** agar VN biasa tidak ikut dipindai.
-  - **Anti-Delete** (`protocolMessage`), **Anti-Toxic** per grup, **Blacklist Grup** (auto-leave permanen), **Blacklist User** (PN + `@lid`), serta rate-limiter per chat (`15 pesan/menit`) dan antrean CPU untuk proses berat.
-  - Resolusi identitas Multi-Device `@lid` ↔ nomor telepon (PN) untuk validasi admin grup dan perintah `.kick`, `.tagall`, `.hidetag`.
-- **Media & Stiker**
-  - `.brat` (engine **ImageMagick MVG v3** dengan pengukuran lebar kata, word-justify, auto-fit, Gaussian blur dinamis, serta flag warna putih / `-g` hijau / `-b` hitam).
-  - `.s` / `.sticker` (foto & video hingga 20fps), `.smeme` (teks atas/bawah via FFmpeg `drawtext` + `assets/meme.ttf`), `.saudio` (stiker bersuara 2 langkah foto/stiker + audio atau langsung dari video), `.toimg`, `.hd`, `.removebg` / `.rbg`, dan `.leak` / `.wow` / `.rvo` (view-once, khusus Premium/Owner).
-- **Downloader & Musik**
-  - `.tt` / `.tiktok`, `.ttmp3`, `.yt` / `.ytmp4` (maks. 480p), `.ytmp3` / `.yta`, dan `.lagu` / `.play` / `.deezer`.
-- **AI, Informasi & Utilitas**
-  - `.ai` / `.chatgpt`, `.lirik`, `.ping`, `.info`, `.myid`, `.menu`, `.allmenu`, `.instruksi`, `.limit`, dan `.owner`.
-- **Confess / Anonim (PM, Khusus Premium)**
-  - `.confess` / `.anonim` / `.menfess`, `.balas` (mendukung reply langsung di PM), `.stop`, `.block`, `.tolakanonim`, dan `.lapor`.
-- **Hiburan**
-  - `.meme`, `.waifu`, `.quote`, `.khodam`, `.jodoh` (murni acak), serta kuis `.tebak` / `.jawab`.
-- **Manajemen Owner**
-  - `.setlog`, `.update`, `.private`, `.antidel`, `.antitrap`, `.antitoxic`, `.blgc` / `.unblgc` / `.listblgc`, `.bl` / `.unbl` / `.listbl`, `.addtrap` / `.deltrap` / `.testtrap`, `.resetwarn`, `.resetlimit`, serta manajemen `.addowner`/`.delowner`/`.listowner` dan `.addpremium`/`.delpremium`/`.listpremium`.
+---
 
-## Dependensi Sistem
+## Cara Kerja Setup Awal
 
-- **Wajib**:
-  - **Node.js** (disarankan v18+ atau v20+) dan `npm`
-  - **FFmpeg** (`ffmpeg`) — untuk konversi stiker, audio sticker, ekstraksi PCM, dan `.hd`/`.smeme`/`.ttmp3`
-  - **ImageMagick** (`magick`) — untuk engine `.brat` MVG v3
-  - **yt-dlp** (`yt-dlp`) — untuk fitur `.yt`, `.ytmp3`, dan `.lagu`
-- **Opsional (Layer 2 AI Trap Detector)**:
-  - **Python 3** (`python3`) dengan `numpy` dan salah satu runtime TFLite (`ai-edge-litert`, `tflite-runtime`, atau `tensorflow`) untuk menjalankan `scripts/yamnet_check.py` bersama model `scripts/yamnet.tflite`. Jika Python atau dependensi TFLite tidak tersedia, bot otomatis jatuh kembali ke analisis akustik PCM (Layer 3).
-- **Aset Font Lokal**:
-  - `assets/fonts/LiberationSansNarrow-Regular.ttf` (font utama `.brat`)
-  - `assets/meme.ttf` (font utama `.smeme`)
+Saat menjalankan `npm start` **pertama kali di terminal** (selama `.env` belum ada atau `OWNER_NUMBER` masih kosong / placeholder `6281234567890`), bot otomatis menjalankan **setup wizard interaktif** sebelum tersambung ke WhatsApp:
 
-## Instalasi Cepat (`git clone`) & Setup `.env`
+1. **Nomor Owner WA** (format angka saja, contoh `62812...`)
+2. **Nama Bot** *(opsional — tekan `Enter` untuk default `WA Bot`)*
+3. **Gambar Menu** *(opsional — tekan `Enter` untuk skip, bisa isi URL `https://...` atau path file lokal)*
 
-> **Wizard Setup Otomatis**: Saat pertama kali menjalankan `npm start` di terminal interaktif (TTY) tanpa `.env` atau saat `OWNER_NUMBER` masih kosong/placeholder, bot otomatis menampilkan wizard interaktif untuk mengisi **Nomor Owner WA**, **Nama Bot**, dan **Gambar Menu** (URL `https://...` atau path file lokal) lalu menyimpannya ke `.env` sebelum terhubung ke WhatsApp. Untuk server headless / **VPS (PM2)**, edit `.env` secara manual tetap didukung penuh (wizard dilewati otomatis pada sesi non-TTY).
+Setelah wizard selesai, `.env` dibuat otomatis dan terminal langsung lanjut meminta nomor untuk **pairing code** WhatsApp. Saat bot dijalankan lewat PM2 / non-interaktif, wizard otomatis dilewati.
 
-### 1. Konfigurasi Lingkungan (`.env`)
+---
 
-Salin berkas contoh dan sesuaikan nilainya:
+## 1. Instalasi di Termux (Android)
 
+> Pasang **Termux** dari [F-Droid](https://f-droid.org/en/packages/com.termux/) atau [GitHub Releases](https://github.com/termux/termux-app/releases). Build Google Play berasal dari repositori terpisah dengan *signing key* berbeda, jadi jangan mencampur sumber Termux dan add-on-nya.
+
+### A. Install paket sistem
 ```bash
-cp .env.example .env
+pkg update && pkg upgrade -y && pkg install -y git nodejs-lts ffmpeg imagemagick python python-yt-dlp nano
 ```
 
-Variabel utama di `.env`:
+*(Opsional)* Jika ingin memakai gambar menu dari penyimpanan HP (folder Download), jalankan sekali lalu izinkan akses penyimpanan:
+```bash
+termux-setup-storage
+```
 
-- `OWNER_NUMBER` *(wajib)*: nomor WhatsApp Owner dengan kode negara tanpa `+` atau spasi (contoh: `6281234567890`).
-- `BOT_NUMBER` *(opsional)*: nomor WA bot untuk pairing code otomatis (jika kosong, bot membaca sesi di `AUTH_DIR` atau meminta input terminal saat pertama kali jalan).
-- `PREFIX`, `BOT_DISPLAY_NAME`, `STICKER_PACK`, `STICKER_AUTHOR`: identitas bot dan metadata EXIF stiker.
-- `DATA_DIR=./data`, `AUTH_DIR=./data/auth_info`, `TMP_DIR=./tmp`: direktori penyimpanan runtime.
-- `MAX_FREE_QUOTA`, `MAX_PREMIUM_QUOTA`, `MAX_FREE_YT`, `MAX_PREMIUM_YT`, `MAX_FREE_SAUDIO`, `MAX_PREMIUM_SAUDIO`: batas kuota harian per kasta.
-- `MENU_IMAGE_PATH`, `MENU_IMAGE_URL`, `REMOVEBG_API_KEY`, `PYTHON_BIN`, `DEBUG_KEY`: konfigurasi opsional.
+### B. Clone & install dependency bot
+```bash
+git clone https://github.com/zyoleina/rappbot-wa.git && cd rappbot-wa && npm install --legacy-peer-deps
+```
 
-### 2. Instalasi di Windows (PowerShell + `winget`)
+> Flag `--legacy-peer-deps` digunakan untuk menghindari konflik *peer dependency* pada `jimp`.
 
+### C. Jalankan pertama kali (wajib lewat `npm start`)
+```bash
+npm start
+```
+Ikuti wizard di layar (Nomor Owner, Nama Bot, Gambar Menu), lalu lanjutkan pairing WhatsApp. Jika memakai gambar lokal di HP setelah menjalankan `termux-setup-storage`, isi path seperti:
+```text
+~/storage/downloads/menu.jpg
+```
+
+### D. Jalankan di background dengan PM2 (opsional)
+Setelah `.env` terbentuk dan pairing WhatsApp berhasil, tekan `Ctrl+C`, lalu jalankan:
+```bash
+npm install -g pm2 && pm2 start ecosystem.config.js && pm2 save
+```
+
+Cek log & restart cepat:
+```bash
+pm2 logs
+pm2 restart all
+```
+
+### E. Supaya Termux tidak dimatikan Android
+1. Aktifkan wake-lock:
+   ```bash
+   termux-wake-lock
+   ```
+2. Di **Pengaturan Android → Aplikasi → Termux → Baterai**, pilih **Unrestricted / Tidak dibatasi** (cek panduan merek HP masing-masing di [dontkillmyapp.com](https://dontkillmyapp.com/)).
+3. *(Opsional, Android 12+)* Jika Termux masih sering mati mendadak oleh *Phantom Process Killer*, aktifkan **Wireless debugging**, install `android-tools` (`pkg install -y android-tools`), lakukan `adb pair` & `adb connect` ke `127.0.0.1:<port>`, lalu jalankan:
+   ```bash
+   adb shell "settings put global settings_enable_monitor_phantom_procs false"
+   ```
+
+---
+
+## 2. Instalasi di Windows (PowerShell)
+
+### A. Install prasyarat lewat WinGet
 ```powershell
-# Instal dependensi sistem
+winget install -e --id Git.Git
 winget install -e --id OpenJS.NodeJS.LTS
 winget install -e --id Gyan.FFmpeg
 winget install -e --id ImageMagick.ImageMagick
 winget install -e --id yt-dlp.yt-dlp
-# Opsional (Layer 2 AI YAMNet):
-# winget install -e --id Python.Python.3.12
+```
 
-# Clone & jalankan bot (buka ulang PowerShell setelah winget agar PATH aktif)
-git clone <url-repo-ini> wa-bot
-cd wa-bot
-npm install
-Copy-Item .env.example .env
-notepad .env
+**Tutup dan buka ulang PowerShell** supaya `PATH` ter-refresh, lalu cek semua binary sudah terbaca:
+```powershell
+node -v; yt-dlp --version; ffmpeg -version; ffprobe -version; magick -version
+```
+
+### B. Clone, install & jalankan
+```powershell
+git clone https://github.com/zyoleina/rappbot-wa.git
+cd rappbot-wa
+npm install --legacy-peer-deps
 npm start
 ```
 
-> Di Windows, `src/services/trap.js` otomatis jatuh kembali dari `python3` ke `python` (atau Anda dapat mengatur `PYTHON_BIN=python` di `.env`). Jika Python/TFLite tidak terpasang, deteksi trap tetap berjalan dengan Layer 3 analisis akustik PCM.
-
-### 3. Instalasi di Termux (Android)
-
-```bash
-pkg update && pkg upgrade -y
-pkg install -y git nodejs-lts ffmpeg imagemagick python yt-dlp
-
-git clone <url-repo-ini> wa-bot
-cd wa-bot
-npm install
-cp .env.example .env
-nano .env
-
-npm start
-```
-
-> Untuk mengaktifkan Layer 2 YAMNet di Termux secara opsional, instal `numpy` dan runtime TFLite Python yang kompatibel dengan arsitektur perangkat.
-
-### 4. Instalasi di Linux / VPS (dengan PM2)
-
-```bash
-sudo apt update
-sudo apt install -y git ffmpeg imagemagick python3 yt-dlp
-
-git clone <url-repo-ini> wa-bot
-cd wa-bot
-npm install
-cp .env.example .env
-nano .env
-
-# Jalankan langsung untuk pairing pertama kali:
-npm start
-
-# Setelah sesi tersimpan di data/auth_info, jalankan via PM2:
+*(Opsional)* Setelah `.env` dan pairing beres, tekan `Ctrl+C` lalu pindah ke PM2:
+```powershell
 npm install -g pm2
 pm2 start ecosystem.config.js
 pm2 save
 ```
 
-`ecosystem.config.js` sudah diarahkan ke entrypoint `index.js` dengan `stop_exit_codes: [2]` agar PM2 berhenti otomatis jika sesi WhatsApp di-logout atau diblokir (`403`/`440`).
+---
 
-### 5. Kustomisasi Nama & Gambar Bot
+## 3. Instalasi di Linux / VPS (Ubuntu / Debian)
 
-Pengguna yang melakukan `git clone` dapat mengganti identitas instansinya sepenuhnya melalui `.env`:
-
-- `BOT_DISPLAY_NAME`: mengubah nama tampilan bot di `.menu`, `.owner`, `.setlog`, `.update`, dan default author stiker.
-- **Gambar Header `.menu`** (urutan prioritas otomatis):
-  1. `MENU_IMAGE_PATH` (contoh: `assets/menu.jpg`) — dipakai lebih dulu jika diisi dan berkas lokalnya ditemukan.
-  2. `MENU_IMAGE_URL` — dipakai sebagai cadangan jika `MENU_IMAGE_PATH` kosong/tidak ada dan URL HTTPS valid.
-  3. Jika keduanya kosong atau berkas tidak ditemukan, `.menu` tetap tampil bersih dalam mode teks tanpa error.
-- **Kredit & Lisensi (GPLv3)**: Kredit penulis asli (`zyoleina`) dan tautan repositori pada footer/tampilan bawaan serta berkas `LICENSE` wajib dipertahankan saat mendistribusikan ulang atau mempublikasikan fork sesuai ketentuan **GNU GPLv3**.
-
-### 6. Migrasi dari Versi Lama (`database.json` & `auth_info/`)
-
-Jika sebelumnya menjalankan versi monolitik lama yang menyimpan data di root proyek, pindahkan berkas sesi dan database ke direktori `data/` sebelum menjalankan `npm start`:
-
+### A. Install prasyarat & Node.js LTS
 ```bash
-mkdir -p data
-[ -f database.json ] && mv database.json data/database.json
-[ -d auth_info ] && mv auth_info data/auth_info
+sudo apt update && sudo apt install -y git ffmpeg imagemagick python3 curl wget nano
+curl -fsSL https://deb.nodesource.com/setup_lts.x -o nodesource_setup.sh && sudo -E bash nodesource_setup.sh && sudo apt install -y nodejs && rm -f nodesource_setup.sh
+sudo wget https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -O /usr/local/bin/yt-dlp && sudo chmod a+rx /usr/local/bin/yt-dlp
 ```
 
-Pastikan `DATA_DIR=./data` dan `AUTH_DIR=./data/auth_info` di `.env` sesuai dengan lokasi tersebut.
+### B. Clone, install & jalankan
+```bash
+git clone https://github.com/zyoleina/rappbot-wa.git && cd rappbot-wa && npm install --legacy-peer-deps && npm start
+```
 
-## Pengujian (Unit & Parity Tests)
+Setelah pairing selesai, tekan `Ctrl+C` lalu jalankan dengan PM2:
+```bash
+npm install -g pm2 && pm2 start ecosystem.config.js && pm2 save
+```
 
-Pengujian menggunakan runner bawaan Node.js (`node:test`) tanpa dependensi tambahan:
+---
 
+## Cara Atur & Edit `.env` (Termasuk di HP)
+
+Untuk pemakaian normal, **kamu tidak perlu mengedit `.env` secara manual** — cukup jalankan `npm start` dan ikuti wizard.
+
+Jika nanti ingin mengubah konfigurasi:
+
+- **Opsi 1 — Paling cepat (ulang wizard):**
+  Hapus `.env` lalu jalankan ulang bot:
+  ```bash
+  rm .env && npm start
+  ```
+  > *Catatan:* cara ini mereset `.env` kembali ke template `.env.example`, jadi pakai opsi ini hanya jika belum mengubah variabel lain secara manual.
+
+- **Opsi 2 — Edit langsung di Termux (`nano`):**
+  ```bash
+  nano .env
+  ```
+  Simpan perubahan dengan **`Ctrl+O` → `Enter`**, keluar dengan **`Ctrl+X`**, lalu restart bot (`Ctrl+C` lalu `npm start`, atau `pm2 restart all`).
+
+- **Opsi 3 — Edit pakai aplikasi editor teks di HP (tanpa ribet di terminal):**
+  Pastikan sudah pernah menjalankan `termux-setup-storage`, salin `.env` ke folder Download tanpa awalan titik supaya tidak tersembunyi di file manager:
+  ```bash
+  cp .env ~/storage/downloads/rappbot.env
+  ```
+  Edit file `rappbot.env` di aplikasi editor teks HP, simpan, lalu kembalikan ke folder bot dan restart:
+  ```bash
+  cp ~/storage/downloads/rappbot.env .env && pm2 restart all
+  ```
+
+Beberapa variabel yang diatur wizard antara lain `OWNER_NUMBER`, `MENU_IMAGE_URL`, dan `MENU_IMAGE_PATH`. Cek file `.env.example` di repo untuk daftar lengkap variabel yang tersedia.
+
+---
+
+## Update & Test
+
+### Update bot
+```bash
+git pull && npm install --legacy-peer-deps
+```
+
+Jika memakai PM2, restart setelah update:
+```bash
+pm2 restart all
+```
+
+### Update `yt-dlp` (kalau `.lagu` gagal / jatuh ke preview 30 detik)
+- **Termux:** `pkg update && pkg upgrade -y` *(paket `python-yt-dlp` tidak memakai `yt-dlp -U`)*
+- **Windows:** `winget upgrade --source winget --id yt-dlp.yt-dlp`
+- **Linux binary:** `sudo yt-dlp -U`
+
+### Jalankan unit test
 ```bash
 node --test tests/core.test.js tests/services.test.js tests/commands.test.js tests/parity.test.js
 ```
 
-## Struktur Direktori
+---
+
+## Struktur Proyek & Perintah Utama
 
 ```text
-wa-bot/
-├── index.js                         # Entrypoint utama, Baileys socket, router pesan, timer & shutdown
-├── config.js                        # Loader konfigurasi .env & path lintas-OS
-├── ecosystem.config.js              # Konfigurasi proses PM2 (script: index.js)
-├── package.json
-├── .env.example                     # Template konfigurasi lingkungan
-├── .gitignore
-├── assets/
-│   ├── meme.ttf                     # Font stiker meme (.smeme)
-│   └── fonts/
-│       └── LiberationSansNarrow-Regular.ttf  # Font stiker brat (.brat)
-├── scripts/
-│   ├── yamnet_check.py              # Klasifikasi audio trap opsional (Layer 2 AI)
-│   └── yamnet.tflite                # Model TFLite YAMNet
+├── assets/          # Font & aset media
+├── scripts/         # Script tambahan opsional (yamnet_check.py, yamnet.tflite)
 ├── src/
-│   ├── core/
-│   │   ├── db.js                    # Database JSON atomik, debounce saveDB & flushDB
-│   │   ├── quota.js                 # Kuota harian, cooldown & refund idempoten
-│   │   ├── group.js                 # Metadata grup, cache & resolusi @lid <-> PN
-│   │   └── limiter.js               # Rate limiter per chat, antrean CPU, timeout & logger
-│   ├── services/
-│   │   ├── trap.js                  # Detektor trap audio 3 lapis & eksekusi sanksi
-│   │   └── media.js                 # FFmpeg/WebP/EXIF, sesi .saudio & renderer .brat MVG v3
-│   └── commands/
-│       ├── index.js                 # Registry command berbasis Map (fail-fast anti-duplikat)
-│       ├── owner.js                 # Manajemen bot, blacklist, trap & role
-│       ├── group.js                 # Perintah admin grup (kick, tagall, hidetag)
-│       ├── media.js                 # Stiker, brat, smeme, saudio, hd, removebg, leak
-│       ├── download.js              # TikTok, YouTube & pencarian lagu Deezer
-│       ├── ai_info.js               # AI, lirik, ping, info & myid
-│       ├── confess.js               # Pesan anonim 2 arah, blokir & laporan
-│       ├── fun.js                   # Meme, waifu, quote, khodam, jodoh & kuis tebak
-│       └── menu.js                  # Menu interaktif, allmenu, instruksi, limit & owner
-└── tests/
-    ├── core.test.js
-    ├── services.test.js
-    ├── commands.test.js
-    └── parity.test.js
+│   ├── commands/    # ai_info, confess, download, fun, group, media, menu, owner
+│   ├── core/        # db, group, limiter, quota
+│   └── services/    # media, trap
+├── tests/           # Unit test node:test
+├── config.js        # Konfigurasi dinamis & helper setup wizard
+├── ecosystem.config.js
+├── index.js         # Entry point & setup wizard
+└── .env.example     # Template environment variable
 ```
 
-## Disclaimer
+Contoh perintah bot: `.menu`, `.allmenu`, `.info`, `.owner`, `.lagu`, `.yt`, `.ytmp3`, `.setlog`.
 
-- **Otomasi WhatsApp Tidak Resmi**: Proyek ini menggunakan pustaka pihak ketiga (`@whiskeysockets/baileys`) dan tidak berafiliasi dengan WhatsApp maupun Meta. Penggunaan bot tidak resmi memiliki risiko pembatasan sementara hingga pemblokiran permanen akun WhatsApp. Gunakan nomor khusus bot dan jangan gunakan untuk spam.
-- **Privasi & Fitur Moderasi**: Bot ini menyertakan fitur moderasi dan inspeksi pesan seperti Anti-Delete, deteksi audio trap, serta `.leak` (membuka media sekali lihat / view-once). Pengelola bot bertanggung jawab penuh untuk mematuhi hukum yang berlaku, menjaga privasi pengguna, dan memberitahu anggota grup tempat bot diaktifkan.
+---
 
-## Lisensi
+## Catatan
 
-Hak Cipta © 2026 Raffasya Tsaqif A. / zyoleina.
-
-Proyek ini dilisensikan di bawah **GNU General Public License v3.0 (GPL-3.0-only)**. Lihat berkas [LICENSE](LICENSE) untuk teks lisensi lengkap.
-
-### Aset Pihak Ketiga
-
-- `scripts/yamnet.tflite`: Model audio **YAMNet**, dilisensikan di bawah **Apache License 2.0**.
-- `assets/fonts/LiberationSansNarrow-Regular.ttf`: **Liberation Fonts 1**, dilisensikan di bawah **modified GPL** (GPL dengan pengecualian font).
-- `assets/meme.ttf`: Aset font yang disediakan oleh pengguna (*user-provided*) — periksa asal dan ketentuan lisensi berkas ini sebelum mendistribusikan ulang repositori secara publik.
+- **Privasi:** Jangan pernah meng-upload file `.env` atau folder `data/` (keduanya sudah masuk `.gitignore`).
+- **Python opsional:** Script tambahan `scripts/yamnet_check.py` memerlukan dependensi Python ekstra; tanpa itu fitur utama bot (`node`, `ffmpeg`, `ImageMagick`, `yt-dlp`) tetap berjalan.
+- **Pengembangan:** Sebagian proses pengembangan (refactoring, debugging, dan dokumentasi) dibantu oleh AI.
+- **Lisensi:** [GPL-3.0](LICENSE) — Base by [zyoleina](https://github.com/zyoleina).
