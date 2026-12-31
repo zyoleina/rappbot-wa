@@ -5,7 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
+const config = require('../config');
+const indexApp = require('../index');
 const { createDatabase, CONFESS_MSG_MAP_LIMIT } = require('../src/core/db');
 const quota = require('../src/core/quota');
 const group = require('../src/core/group');
@@ -346,4 +349,153 @@ test('limiter: checkChatRate enforces 15 msgs/window and withTimeout/sanitizeTex
     assert.deepEqual(results, ['a', 'b', 'c']);
 
     limiter.chatRate.clear();
+});
+
+// ================= 5. CONFIG BOT_PREFIX & TERMUX SAFETY TESTS =================
+test('config: ignores Termux PREFIX path when BOT_PREFIX is empty and uses BOT_PREFIX when set', () => {
+    const configPath = path.resolve(__dirname, '../config.js');
+    const emptyCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'wabot-prefix-test-'));
+
+    try {
+        const evalConfigPrefix = (extraEnv, unsetKeys = []) => {
+            const env = { ...process.env, ...extraEnv };
+            for (const key of unsetKeys) delete env[key];
+            return execFileSync(
+                process.execPath,
+                ['-e', `process.stdout.write(require(${JSON.stringify(configPath)}).prefix)`],
+                {
+                    cwd: emptyCwd,
+                    env,
+                    encoding: 'utf8'
+                }
+            );
+        };
+
+        // (a) Termux sets PREFIX=/data/data/com.termux/files/usr while BOT_PREFIX is empty/unset -> must stay '.'
+        assert.equal(
+            evalConfigPrefix({ PREFIX: '/data/data/com.termux/files/usr', BOT_PREFIX: '' }),
+            '.'
+        );
+        assert.equal(
+            evalConfigPrefix({ PREFIX: '/data/data/com.termux/files/usr' }, ['BOT_PREFIX']),
+            '.'
+        );
+
+        // Even if BOT_PREFIX itself is mistakenly set to a filesystem/Termux path -> safe fallback to '.'
+        assert.equal(
+            evalConfigPrefix({ PREFIX: '/data/data/com.termux/files/usr', BOT_PREFIX: '/data/data/com.termux/files/usr' }),
+            '.'
+        );
+        assert.equal(config.helpers.resolveBotPrefix('/usr/local'), '.');
+        assert.equal(config.helpers.resolveBotPrefix('com.termux'), '.');
+        assert.equal(config.helpers.resolveBotPrefix(''), '.');
+
+        // (b) Explicit BOT_PREFIX='!' -> config.prefix becomes '!'
+        assert.equal(
+            evalConfigPrefix({ PREFIX: '/data/data/com.termux/files/usr', BOT_PREFIX: '!' }),
+            '!'
+        );
+        assert.equal(config.helpers.resolveBotPrefix('!'), '!');
+    } finally {
+        fs.rmSync(emptyCwd, { recursive: true, force: true });
+    }
+});
+
+// ================= 6. SELF-CHAT APPEND, ANTI-LOOP & DEDUPE TESTS =================
+test('index: messages.upsert allows fresh fromMe append commands only and blocks backfill/loops/duplicates', async () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = Math.floor(nowMs / 1000);
+    const jid = '6281234567890@s.whatsapp.net';
+
+    indexApp.botSentMessageIds.clear();
+    indexApp.processedMessageIds.clear();
+
+    try {
+        // 1. Fresh fromMe append command -> allowed (including nested deviceSentMessage -> ephemeralMessage)
+        const freshSelfCmd = {
+            key: { remoteJid: jid, fromMe: true, id: 'SELF_CMD_1' },
+            messageTimestamp: nowSec - 5,
+            message: {
+                deviceSentMessage: {
+                    destinationJid: jid,
+                    message: {
+                        ephemeralMessage: {
+                            message: { conversation: '.ping' }
+                        }
+                    }
+                }
+            }
+        };
+        assert.equal(indexApp.shouldProcessUpsertMessage('append', freshSelfCmd, { nowMs, prefix: '.' }), true);
+
+        // 2. Non-fromMe append (history backfill) -> rejected even if fresh command
+        const nonFromMeAppend = {
+            key: { remoteJid: jid, fromMe: false, id: 'OTHER_1' },
+            messageTimestamp: nowSec - 5,
+            message: { conversation: '.ping' }
+        };
+        assert.equal(indexApp.shouldProcessUpsertMessage('append', nonFromMeAppend, { nowMs, prefix: '.' }), false);
+
+        // 3. Stale fromMe append (> 60s old backfill) -> rejected
+        const staleFromMeAppend = {
+            key: { remoteJid: jid, fromMe: true, id: 'OLD_SELF_1' },
+            messageTimestamp: nowSec - 120,
+            message: { conversation: '.ping' }
+        };
+        assert.equal(indexApp.shouldProcessUpsertMessage('append', staleFromMeAppend, { nowMs, prefix: '.' }), false);
+
+        // 4. Fresh fromMe non-command append -> rejected
+        const nonCmdAppend = {
+            key: { remoteJid: jid, fromMe: true, id: 'CHAT_SELF_1' },
+            messageTimestamp: nowSec - 2,
+            message: { conversation: 'halo catatan pribadi' }
+        };
+        assert.equal(indexApp.shouldProcessUpsertMessage('append', nonCmdAppend, { nowMs, prefix: '.' }), false);
+
+        // 5. Anti-loop: message sent by the bot itself is recorded and rejected on append & processMessage
+        const sentPayloads = [];
+        const mockSock = {
+            user: { id: '6281234567890:1@s.whatsapp.net' },
+            async sendMessage(_jid, payload, opts) {
+                sentPayloads.push(payload);
+                return { key: { remoteJid: _jid, fromMe: true, id: opts?.messageId || 'BOT_REPLY_1' } };
+            },
+            async relayMessage(_jid, _msg, opts) {
+                return opts?.messageId || 'BOT_RELAY_1';
+            }
+        };
+        indexApp.wrapSockForAntiLoop(mockSock);
+
+        const sentRes = await mockSock.sendMessage(jid, { text: '.ping' });
+        const botMsgId = sentRes.key.id;
+        assert.equal(indexApp.isBotSentMessage(botMsgId), true);
+
+        const echoedBotMsg = {
+            key: { remoteJid: jid, fromMe: true, id: botMsgId },
+            messageTimestamp: nowSec,
+            message: { conversation: '.ping' }
+        };
+        assert.equal(indexApp.shouldProcessUpsertMessage('append', echoedBotMsg, { nowMs, prefix: '.' }), false);
+
+        // Even if echoed via notify, processMessage must not execute a reply loop
+        const sentBeforeEcho = sentPayloads.length;
+        await indexApp.processMessage(mockSock, echoedBotMsg);
+        assert.equal(sentPayloads.length, sentBeforeEcho, 'bot own message must never trigger command loop');
+
+        // 6. Dedupe: same command ID delivered twice only executes once
+        const liveCmd = {
+            key: { remoteJid: jid, fromMe: true, id: 'UNIQUE_SELF_PING' },
+            messageTimestamp: Math.floor(Date.now() / 1000),
+            message: { conversation: '.ping' }
+        };
+        const sentBeforeCmd = sentPayloads.length;
+        await indexApp.processMessage(mockSock, liveCmd);
+        const sentAfterFirst = sentPayloads.length;
+        assert.ok(sentAfterFirst > sentBeforeCmd, 'first delivery of fresh self-chat command should execute');
+        await indexApp.processMessage(mockSock, liveCmd);
+        assert.equal(sentPayloads.length, sentAfterFirst, 'duplicate message ID must execute only once');
+    } finally {
+        indexApp.botSentMessageIds.clear();
+        indexApp.processedMessageIds.clear();
+    }
 });

@@ -49,6 +49,13 @@ function parseBoolEnv(value, fallback = false) {
     return fallback;
 }
 
+function resolveBotPrefix(value) {
+    const trimmed = String(value === undefined || value === null ? '' : value).trim();
+    if (!trimmed) return '.';
+    if (trimmed.startsWith('/') || /com\.termux/i.test(trimmed)) return '.';
+    return trimmed;
+}
+
 function resolveProjectPath(envValue, ...defaultSegments) {
     const trimmed = String(envValue || '').trim();
     if (!trimmed) return path.join(__dirname, ...defaultSegments);
@@ -217,7 +224,7 @@ const config = {
     authorCredit,
     ownerNumber: normalizeNumber(process.env.OWNER_NUMBER),
     botNumber: normalizeNumber(process.env.BOT_NUMBER),
-    prefix: String(process.env.PREFIX || '.').trim() || '.',
+    prefix: resolveBotPrefix(process.env.BOT_PREFIX),
     botDisplayName,
     ownerDisplayName: `Owner ${botDisplayName}`,
     stickerPack: process.env.STICKER_PACK !== undefined ? String(process.env.STICKER_PACK).trim() : '',
@@ -264,6 +271,7 @@ const config = {
     helpers: {
         normalizeNumber,
         isValidNumber,
+        resolveBotPrefix,
         formatEnvValue,
         upsertEnvContent,
         upsertEnvFile,
@@ -282,8 +290,8 @@ const config = {
         if (Object.prototype.hasOwnProperty.call(updates, 'BOT_NUMBER')) {
             config.botNumber = normalizeNumber(updates.BOT_NUMBER);
         }
-        if (Object.prototype.hasOwnProperty.call(updates, 'PREFIX')) {
-            config.prefix = String(updates.PREFIX || '.').trim() || '.';
+        if (Object.prototype.hasOwnProperty.call(updates, 'BOT_PREFIX')) {
+            config.prefix = resolveBotPrefix(updates.BOT_PREFIX);
         }
         if (Object.prototype.hasOwnProperty.call(updates, 'BOT_DISPLAY_NAME')) {
             const nextName = String(updates.BOT_DISPLAY_NAME || '').trim() || 'WA Bot';

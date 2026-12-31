@@ -156,7 +156,7 @@ Jika nanti ingin mengubah konfigurasi:
   cp ~/storage/downloads/rappbot.env .env && pm2 restart all
   ```
 
-Beberapa variabel yang diatur wizard antara lain `OWNER_NUMBER`, `MENU_IMAGE_URL`, dan `MENU_IMAGE_PATH`. Cek file `.env.example` di repo untuk daftar lengkap variabel yang tersedia.
+Beberapa variabel yang diatur wizard antara lain `OWNER_NUMBER`, `BOT_DISPLAY_NAME`, `MENU_IMAGE_URL`, dan `MENU_IMAGE_PATH` (prefix command memakai `BOT_PREFIX`, default `.`, agar tidak bentrok dengan `$PREFIX` bawaan Termux). Cek file `.env.example` di repo untuk daftar lengkap variabel yang tersedia.
 
 ---
 

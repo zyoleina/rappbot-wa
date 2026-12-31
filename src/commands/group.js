@@ -16,9 +16,10 @@ function loadAppConfig() {
         return require('../../config');
     } catch (err) {
         if (err && err.code === 'MODULE_NOT_FOUND' && String(err.message).includes("'dotenv'")) {
+            const rawPrefix = String(process.env.BOT_PREFIX || '').trim();
             return {
                 ownerNumber: normalizeNumber(process.env.OWNER_NUMBER),
-                prefix: String(process.env.PREFIX || '.').trim() || '.'
+                prefix: (!rawPrefix || rawPrefix.startsWith('/') || /com\.termux/i.test(rawPrefix)) ? '.' : rawPrefix
             };
         }
         throw err;

@@ -15,7 +15,8 @@ const {
     fetchLatestBaileysVersion,
     proto,
     prepareWAMessageMedia,
-    normalizeMessageContent
+    normalizeMessageContent,
+    generateMessageIDV2
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 
@@ -88,6 +89,124 @@ const MAX_CACHE_SIZE = 500;
 
 const toxicWarned = new Map();
 const TOXIC_WARN_COOLDOWN = 60000;
+
+const MESSAGE_FRESHNESS_SEC = 60;
+const BOT_SENT_ID_TTL = 5 * 60 * 1000;
+const PROCESSED_MSG_TTL = 5 * 60 * 1000;
+const MAX_TRACKED_MSG_IDS = 2000;
+
+const botSentMessageIds = new Map();
+const processedMessageIds = new Map();
+
+function markBotSentMessage(msgId, now = Date.now()) {
+    if (!msgId || typeof msgId !== 'string') return;
+    if (botSentMessageIds.size >= MAX_TRACKED_MSG_IDS) {
+        const firstKey = botSentMessageIds.keys().next().value;
+        botSentMessageIds.delete(firstKey);
+    }
+    botSentMessageIds.set(msgId, now + BOT_SENT_ID_TTL);
+}
+
+function isBotSentMessage(msgId, now = Date.now()) {
+    if (!msgId) return false;
+    const exp = botSentMessageIds.get(msgId);
+    if (!exp) return false;
+    if (now > exp) {
+        botSentMessageIds.delete(msgId);
+        return false;
+    }
+    return true;
+}
+
+function markMessageProcessed(dedupeKey, now = Date.now()) {
+    if (!dedupeKey) return;
+    if (processedMessageIds.size >= MAX_TRACKED_MSG_IDS) {
+        const firstKey = processedMessageIds.keys().next().value;
+        processedMessageIds.delete(firstKey);
+    }
+    processedMessageIds.set(dedupeKey, now + PROCESSED_MSG_TTL);
+}
+
+function isMessageProcessed(dedupeKey, now = Date.now()) {
+    if (!dedupeKey) return false;
+    const exp = processedMessageIds.get(dedupeKey);
+    if (!exp) return false;
+    if (now > exp) {
+        processedMessageIds.delete(dedupeKey);
+        return false;
+    }
+    return true;
+}
+
+function pruneTrackedMessageIds(now = Date.now()) {
+    for (const [id, exp] of botSentMessageIds) {
+        if (now > exp) botSentMessageIds.delete(id);
+    }
+    for (const [key, exp] of processedMessageIds) {
+        if (now > exp) processedMessageIds.delete(key);
+    }
+}
+
+function getMessageTimestampSec(msg) {
+    const rawTs = msg?.messageTimestamp;
+    if (typeof rawTs === 'number') return rawTs;
+    if (rawTs && typeof rawTs.toNumber === 'function') return rawTs.toNumber();
+    return Number(rawTs) || 0;
+}
+
+function wrapSockForAntiLoop(sock) {
+    if (typeof sock.relayMessage === 'function') {
+        const origRelay = sock.relayMessage.bind(sock);
+        sock.relayMessage = async (jid, message, opts = {}) => {
+            const preId = opts?.messageId || (typeof generateMessageIDV2 === 'function' ? generateMessageIDV2(sock.user?.id) : '');
+            if (preId) markBotSentMessage(preId);
+            const nextOpts = (preId && !opts?.messageId) ? { ...opts, messageId: preId } : opts;
+            const msgId = await origRelay(jid, message, nextOpts);
+            if (typeof msgId === 'string' && msgId) markBotSentMessage(msgId);
+            return msgId;
+        };
+    }
+
+    if (typeof sock.sendMessage === 'function') {
+        const origSend = sock.sendMessage.bind(sock);
+        sock.sendMessage = async (jid, content, opts = {}) => {
+            const preId = opts?.messageId || (typeof generateMessageIDV2 === 'function' ? generateMessageIDV2(sock.user?.id) : '');
+            if (preId) markBotSentMessage(preId);
+            const nextOpts = (preId && !opts?.messageId) ? { ...opts, messageId: preId } : opts;
+            const result = await origSend(jid, content, nextOpts);
+            if (result?.key?.id) markBotSentMessage(result.key.id);
+            return result;
+        };
+    }
+
+    return sock;
+}
+
+function shouldProcessUpsertMessage(mType, msg, { nowMs = Date.now(), prefix = config.prefix } = {}) {
+    if (mType !== 'notify' && mType !== 'append') return false;
+    if (!msg || !msg.message || !msg.key) return false;
+
+    const remoteJid = msg.key.remoteJid;
+    if (!remoteJid || remoteJid === 'status@broadcast') return false;
+
+    if (mType === 'notify') return true;
+
+    // mType === 'append': izinkan HANYA pesan fromMe yang masih fresh (<= 60 detik), bukan balasan bot, dan merupakan command
+    if (!msg.key.fromMe) return false;
+    if (msg.key.id && isBotSentMessage(msg.key.id, nowMs)) return false;
+
+    const msgTs = getMessageTimestampSec(msg);
+    if (!msgTs || (nowMs / 1000) - msgTs > MESSAGE_FRESHNESS_SEC) return false;
+
+    const content = unwrapMessageContent(msg.message);
+    if (!content) return false;
+    const type = getContentType(content);
+    const text = extractMessageText(content, type);
+    if (!text || !text.startsWith(prefix)) return false;
+
+    const command = text.slice(prefix.length).trim().split(/ +/).shift().toLowerCase();
+    return Boolean(command && getCommand(command));
+}
 
 const activeTimers = [];
 let reconnectTimer = null;
@@ -273,6 +392,7 @@ function startBackgroundTimers() {
         pruneCooldowns(now);
         pruneGroupCaches(now);
         pruneChatRate(now);
+        pruneTrackedMessageIds(now);
 
         for (const [k, exp] of toxicWarned) {
             if (now > exp) toxicWarned.delete(k);
@@ -374,16 +494,20 @@ function registerSignalHandlers() {
 // ================= MESSAGE ROUTER =================
 function unwrapMessageContent(rawMsg) {
     let content = rawMsg;
-    if (content.ephemeralMessage) content = content.ephemeralMessage.message;
-    if (content.viewOnceMessage) content = content.viewOnceMessage.message;
-    if (content.viewOnceMessageV2) content = content.viewOnceMessageV2.message;
-    if (content.viewOnceMessageV2Extension) content = content.viewOnceMessageV2Extension.message;
-    if (content.deviceSentMessage) content = content.deviceSentMessage.message;
-    if (content.associatedChildMessage) content = content.associatedChildMessage.message;
-    if (content.groupMentionedMessage) content = content.groupMentionedMessage.message;
-    if (content.botInvokeMessage) content = content.botInvokeMessage.message;
-    if (content.audioStickerMessage) content = content.audioStickerMessage.message;
-    if (content.futureProofMessage) content = content.futureProofMessage.message;
+    for (let i = 0; i < 5 && content; i++) {
+        const next = content.ephemeralMessage?.message
+            || content.viewOnceMessage?.message
+            || content.viewOnceMessageV2?.message
+            || content.viewOnceMessageV2Extension?.message
+            || content.deviceSentMessage?.message
+            || content.associatedChildMessage?.message
+            || content.groupMentionedMessage?.message
+            || content.botInvokeMessage?.message
+            || content.audioStickerMessage?.message
+            || content.futureProofMessage?.message;
+        if (!next) break;
+        content = next;
+    }
     return content;
 }
 
@@ -480,6 +604,11 @@ async function processMessage(sock, msg) {
         const sender = msg.key.remoteJid;
         if (!sender || sender === 'status@broadcast') return;
 
+        // Dedupe pesan agar event ganda (mis. notify + append) tidak mengeksekusi ulang
+        const dedupeKey = getMessageCacheKey(sender, msg.key.id);
+        if (dedupeKey && isMessageProcessed(dedupeKey)) return;
+        if (dedupeKey) markMessageProcessed(dedupeKey);
+
         const content = unwrapMessageContent(msg.message);
         if (!content) return;
 
@@ -540,6 +669,9 @@ async function processMessage(sock, msg) {
             }
         }
 
+        // Anti-loop: balasan yang dikirim oleh bot sendiri tidak boleh memicu eksekusi ulang
+        if (msg.key.id && isBotSentMessage(msg.key.id)) return;
+
         // 5. Confess hybrid reply (PM non-command reply to bot confess bubble)
         if (!isGroup && quotedMsgId && state.confessMsgMap.has(quotedMsgId) && text && !text.startsWith(activePrefix)) {
             const sessId = state.confessMsgMap.get(quotedMsgId);
@@ -556,11 +688,8 @@ async function processMessage(sock, msg) {
         const command = isCmd ? text.slice(activePrefix.length).trim().split(/ +/).shift().toLowerCase() : '';
         const args = isCmd ? text.slice(activePrefix.length).trim().split(/ +/).slice(1) : [];
 
-        const rawTs = msg.messageTimestamp;
-        const msgTs = typeof rawTs === 'number'
-            ? rawTs
-            : (rawTs?.toNumber ? rawTs.toNumber() : Number(rawTs) || 0);
-        if (isCmd && msgTs && Date.now() / 1000 - msgTs > 60) return;
+        const msgTs = getMessageTimestampSec(msg);
+        if (isCmd && msgTs && Date.now() / 1000 - msgTs > MESSAGE_FRESHNESS_SEC) return;
 
         if (msg.key.fromMe && !isCmd) return;
 
@@ -883,6 +1012,7 @@ async function startBot(phoneNumber) {
         cachedGroupMetadata: async (jid) => await getCachedGroupMetadata(sock, jid)
     });
 
+    wrapSockForAntiLoop(sock);
     wrapSendMessageWithRateLimit(sock);
 
     sock.ev.on('creds.update', saveCreds);
@@ -970,9 +1100,11 @@ async function startBot(phoneNumber) {
     });
 
     sock.ev.on('messages.upsert', async (m) => {
-        if (m.type !== 'notify') return;
+        if (m.type !== 'notify' && m.type !== 'append') return;
+        const candidates = (m.messages || []).filter((msg) => shouldProcessUpsertMessage(m.type, msg));
+        if (!candidates.length) return;
         Promise.allSettled(
-            m.messages.map((msg) => processMessage(sock, msg))
+            candidates.map((msg) => processMessage(sock, msg))
         );
     });
 
@@ -1125,6 +1257,12 @@ module.exports = {
     runFirstTimeSetup,
     startBot,
     processMessage,
+    shouldProcessUpsertMessage,
+    wrapSockForAntiLoop,
+    markBotSentMessage,
+    isBotSentMessage,
+    botSentMessageIds,
+    processedMessageIds,
     patchProtobuf,
     sendAudioSticker,
     shutdown

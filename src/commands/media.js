@@ -61,8 +61,9 @@ function loadAppConfig() {
         if (err && err.code === 'MODULE_NOT_FOUND' && String(err.message).includes("'dotenv'")) {
             const rootDir = path.resolve(__dirname, '..', '..');
             const botDisplayName = String(process.env.BOT_DISPLAY_NAME || '').trim() || 'WA Bot';
+            const rawPrefix = String(process.env.BOT_PREFIX || '').trim();
             return {
-                prefix: String(process.env.PREFIX || '.').trim() || '.',
+                prefix: (!rawPrefix || rawPrefix.startsWith('/') || /com\.termux/i.test(rawPrefix)) ? '.' : rawPrefix,
                 stickerPack: process.env.STICKER_PACK !== undefined ? String(process.env.STICKER_PACK).trim() : '',
                 stickerAuthor: String(process.env.STICKER_AUTHOR || '').trim() || botDisplayName,
                 paths: {

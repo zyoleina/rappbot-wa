@@ -545,7 +545,7 @@ test('setup wizard helpers: .env upsert, wizard trigger, menu image classifier, 
     const initial = [
         '# Bot config',
         'OWNER_NUMBER=6281234567890',
-        'PREFIX=!',
+        'BOT_PREFIX=!',
         'REMOVEBG_API_KEY=keep-me',
         ''
     ].join('\n');
@@ -557,7 +557,7 @@ test('setup wizard helpers: .env upsert, wizard trigger, menu image classifier, 
     });
     assert.match(updated, /^# Bot config/m);
     assert.match(updated, /^OWNER_NUMBER=6281299990000$/m);
-    assert.match(updated, /^PREFIX=!$/m);
+    assert.match(updated, /^BOT_PREFIX=!$/m);
     assert.match(updated, /^REMOVEBG_API_KEY=keep-me$/m);
     assert.match(updated, /^BOT_DISPLAY_NAME='My Custom Bot'$/m);
     assert.match(updated, /^MENU_IMAGE_PATH='C:\\Users\\My Name\\banner\.jpg'$/m);
